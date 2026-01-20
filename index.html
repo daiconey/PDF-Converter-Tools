@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF マルチコンバーター</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- PDF.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- JSZip (for downloading images as zip) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- FileSaver (for saving files) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <!-- gif.js (for generating GIFs) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3b82f6',
+                        secondary: '#64748b',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .drop-zone {
+            transition: all 0.3s ease;
+            background-image: url("data:image/svg+xml,%3csvg width='100%25' height='100%25' xmlns='http://www.w3.org/2000/svg'%3e%3crect width='100%25' height='100%25' fill='none' rx='20' ry='20' stroke='%233B82F6FF' stroke-width='2' stroke-dasharray='10%2c 10' stroke-dashoffset='0' stroke-linecap='square'/%3e%3c/svg%3e");
+        }
+        .drop-zone.dragover {
+            background-color: #eff6ff;
+            transform: scale(1.02);
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans min-h-screen">
+
+    <div class="max-w-6xl mx-auto p-6">
+        <!-- Header -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-gray-900 mb-2">PDF マルチコンバーター</h1>
+            <p class="text-gray-600">PDFをドラッグ＆ドロップして、画像・GIF・長尺画像に変換します</p>
+        </header>
+
+        <!-- Drop Zone -->
+        <div id="drop-zone" class="drop-zone bg-white rounded-xl p-10 text-center cursor-pointer mb-8 relative">
+            <input type="file" id="file-input" accept="application/pdf" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+            <div class="flex flex-col items-center justify-center space-y-4">
+                <svg class="w-16 h-16 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                </svg>
+                <div>
+                    <p class="text-xl font-semibold text-gray-700">PDFファイルをここにドロップ</p>
+                    <p class="text-sm text-gray-500 mt-1">またはクリックしてファイルを選択</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Processing Status -->
+        <div id="status-container" class="hidden mb-8 text-center p-4 bg-white rounded-lg shadow-sm">
+            <div class="flex items-center justify-center space-x-3">
+                <div class="loader"></div>
+                <span id="status-text" class="text-lg font-medium text-gray-700">処理中...</span>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-2.5 mt-4 max-w-md mx-auto">
+                <div id="progress-bar" class="bg-blue-600 h-2.5 rounded-full" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- Main Content Area (Hidden until file loaded) -->
+        <div id="workspace" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-8">
+            
+            <!-- Left Column: Controls -->
+            <div class="lg:col-span-1 space-y-6">
+                
+                <!-- File Info -->
+                <div class="bg-white p-5 rounded-lg shadow border border-gray-100">
+                    <h3 class="font-bold text-lg mb-2 flex items-center">
+                        <svg class="w-5 h-5 mr-2 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                        ファイル情報
+                    </h3>
+                    <p id="file-name" class="text-gray-600 break-all text-sm mb-1">filename.pdf</p>
+                    <p id="page-count" class="text-gray-500 text-sm">0 ページ</p>
+                    <button id="reset-btn" class="mt-4 text-sm text-red-500 hover:text-red-700 underline">リセットして別のファイルを選択</button>
+                </div>
+
+                <!-- Action 1: Download Images -->
+                <div class="bg-white p-5 rounded-lg shadow border border-gray-100">
+                    <h3 class="font-bold text-lg mb-3 flex items-center">
+                        <svg class="w-5 h-5 mr-2 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                        1. 個別画像 (ZIP)
+                    </h3>
+                    <p class="text-sm text-gray-500 mb-4">全ページを個別の画像ファイルとしてZIPで保存します。</p>
+                    <button id="download-zip-btn" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-semibold py-2 px-4 rounded transition">
+                        ZIPをダウンロード
+                    </button>
+                </div>
+
+                <!-- Action 2: GIF Generator -->
+                <div class="bg-white p-5 rounded-lg shadow border border-gray-100">
+                    <h3 class="font-bold text-lg mb-3 flex items-center">
+                        <svg class="w-5 h-5 mr-2 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                        2. アニメーションGIF
+                    </h3>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">切り替え間隔: <span id="interval-val" class="font-bold text-blue-600">500</span> ms</label>
+                        <input type="range" id="gif-interval" min="100" max="3000" step="100" value="500" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer">
+                        <div class="flex justify-between text-xs text-gray-400 mt-1">
+                            <span>速い (0.1秒)</span>
+                            <span>遅い (3秒)</span>
+                        </div>
+                    </div>
+                    <button id="generate-gif-btn" class="w-full bg-green-500 hover:bg-green-600 text-white font-semibold py-2 px-4 rounded transition">
+                        GIFを作成・ダウンロード
+                    </button>
+                    <div id="gif-processing" class="hidden mt-2 text-xs text-center text-gray-500">GIFエンコード中...時間がかかる場合があります</div>
+                </div>
+
+                <!-- Action 3: Long Image -->
+                <div class="bg-white p-5 rounded-lg shadow border border-gray-100">
+                    <h3 class="font-bold text-lg mb-3 flex items-center">
+                        <svg class="w-5 h-5 mr-2 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                        3. 連結画像 (縦長)
+                    </h3>
+                    <p class="text-sm text-gray-500 mb-4">全ページを縦につなげた1枚の画像を作成します。</p>
+                    <button id="generate-long-btn" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2 px-4 rounded transition">
+                        連結画像をダウンロード
+                    </button>
+                </div>
+
+            </div>
+
+            <!-- Right Column: Previews -->
+            <div class="lg:col-span-2">
+                <div class="bg-white p-5 rounded-lg shadow border border-gray-100 h-full">
+                    <h3 class="font-bold text-lg mb-4 text-gray-800 border-b pb-2">プレビュー</h3>
+                    <!-- Image Grid -->
+                    <div id="preview-grid" class="grid grid-cols-2 md:grid-cols-3 gap-4 max-h-[800px] overflow-y-auto p-2">
+                        <!-- Dynamic content -->
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Hidden canvas for processing -->
+    <div id="canvas-container" class="hidden"></div>
+
+    <script>
+        // --- Configuration & Global Variables ---
+        // Setup PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        
+        // GIF.js Worker fix for single-file environments (CORS workaround)
+        // We fetch the worker code as text and create a blob URL.
+        const GIF_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js';
+        let gifWorkerBlobUrl = null;
+
+        const state = {
+            pdfDoc: null,
+            pages: [], // Array of { canvas: HTMLCanvasElement, width, height, dataUrl }
+            fileName: 'document',
+            isProcessing: false
+        };
+
+        // --- DOM Elements ---
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const statusContainer = document.getElementById('status-container');
+        const statusText = document.getElementById('status-text');
+        const progressBar = document.getElementById('progress-bar');
+        const workspace = document.getElementById('workspace');
+        const previewGrid = document.getElementById('preview-grid');
+        const fileNameDisplay = document.getElementById('file-name');
+        const pageCountDisplay = document.getElementById('page-count');
+        const gifIntervalInput = document.getElementById('gif-interval');
+        const intervalValDisplay = document.getElementById('interval-val');
+        const resetBtn = document.getElementById('reset-btn');
+
+        // --- Initialization ---
+        
+        // Pre-fetch GIF worker code to create a local blob
+        fetch(GIF_WORKER_URL)
+            .then(resp => resp.text())
+            .then(code => {
+                const blob = new Blob([code], { type: 'application/javascript' });
+                gifWorkerBlobUrl = URL.createObjectURL(blob);
+            })
+            .catch(err => console.error("Failed to load gif worker", err));
+
+        // Event Listeners
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            const files = e.dataTransfer.files;
+            if (files.length > 0 && files[0].type === 'application/pdf') {
+                handleFile(files[0]);
+            } else {
+                alert('PDFファイルを選択してください。');
+            }
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        resetBtn.addEventListener('click', resetApp);
+
+        gifIntervalInput.addEventListener('input', (e) => {
+            intervalValDisplay.textContent = e.target.value;
+        });
+
+        document.getElementById('download-zip-btn').addEventListener('click', downloadZip);
+        document.getElementById('generate-gif-btn').addEventListener('click', generateGif);
+        document.getElementById('generate-long-btn').addEventListener('click', generateLongImage);
+
+
+        // --- Core Functions ---
+
+        async function handleFile(file) {
+            resetApp();
+            state.fileName = file.name.replace('.pdf', '');
+            
+            showStatus(true, 'PDFを読み込んでいます...');
+            
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                state.pdfDoc = await pdfjsLib.getDocument(arrayBuffer).promise;
+                
+                fileNameDisplay.textContent = file.name;
+                pageCountDisplay.textContent = `${state.pdfDoc.numPages} ページ`;
+
+                await renderPages();
+                
+                showStatus(false);
+                workspace.classList.remove('hidden');
+                dropZone.classList.add('hidden'); // Hide drop zone to focus on workspace
+
+            } catch (error) {
+                console.error(error);
+                alert('PDFの読み込みに失敗しました。ファイルが破損しているか、パスワード保護されている可能性があります。');
+                showStatus(false);
+            }
+        }
+
+        async function renderPages() {
+            previewGrid.innerHTML = '';
+            state.pages = [];
+            const totalPages = state.pdfDoc.numPages;
+            const scale = 1.5; // Render at slightly higher quality
+
+            for (let i = 1; i <= totalPages; i++) {
+                updateProgress((i / totalPages) * 100, `${i} / ${totalPages} ページを処理中...`);
+                
+                const page = await state.pdfDoc.getPage(i);
+                const viewport = page.getViewport({ scale: scale });
+                
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+
+                const renderContext = {
+                    canvasContext: context,
+                    viewport: viewport
+                };
+
+                await page.render(renderContext).promise;
+
+                // Create Thumbnail for UI
+                const thumbContainer = document.createElement('div');
+                thumbContainer.className = 'relative group border rounded shadow-sm overflow-hidden bg-gray-100';
+                
+                const img = document.createElement('img');
+                img.src = canvas.toDataURL('image/jpeg', 0.8);
+                img.className = 'w-full h-auto object-contain';
+                
+                const label = document.createElement('div');
+                label.className = 'absolute bottom-0 left-0 right-0 bg-black bg-opacity-50 text-white text-xs p-1 text-center';
+                label.textContent = `Page ${i}`;
+
+                thumbContainer.appendChild(img);
+                thumbContainer.appendChild(label);
+                previewGrid.appendChild(thumbContainer);
+
+                // Store raw canvas for processing
+                state.pages.push({
+                    canvas: canvas,
+                    width: viewport.width,
+                    height: viewport.height
+                });
+            }
+        }
+
+        // --- Feature 1: Download ZIP ---
+        async function downloadZip() {
+            const zip = new JSZip();
+            const folder = zip.folder(state.fileName);
+
+            state.pages.forEach((page, index) => {
+                // Convert canvas to blob for zip
+                const dataUrl = page.canvas.toDataURL('image/jpeg', 0.9);
+                const base64Data = dataUrl.replace(/^data:image\/jpeg;base64,/, "");
+                const pageNum = String(index + 1).padStart(3, '0');
+                folder.file(`${state.fileName}_${pageNum}.jpg`, base64Data, {base64: true});
+            });
+
+            const content = await zip.generateAsync({type: "blob"});
+            saveAs(content, `${state.fileName}_images.zip`);
+        }
+
+        // --- Feature 2: Generate GIF ---
+        function generateGif() {
+            if (!gifWorkerBlobUrl) {
+                alert("GIF生成エンジンの初期化中です。少々お待ちください。");
+                return;
+            }
+
+            const btn = document.getElementById('generate-gif-btn');
+            const processingLabel = document.getElementById('gif-processing');
+            const delay = parseInt(gifIntervalInput.value);
+
+            btn.disabled = true;
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+            processingLabel.classList.remove('hidden');
+
+            const gif = new GIF({
+                workers: 2,
+                quality: 10,
+                workerScript: gifWorkerBlobUrl, // Use local blob to avoid CORS
+                width: state.pages[0].width, // Assume all pages same size (or take first)
+                height: state.pages[0].height
+            });
+
+            // Add frames
+            state.pages.forEach(page => {
+                gif.addFrame(page.canvas, {delay: delay});
+            });
+
+            gif.on('finished', (blob) => {
+                saveAs(blob, `${state.fileName}.gif`);
+                btn.disabled = false;
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                processingLabel.classList.add('hidden');
+            });
+
+            gif.render();
+        }
+
+        // --- Feature 3: Long Image ---
+        function generateLongImage() {
+            if (state.pages.length === 0) return;
+
+            // Calculate dimensions
+            let totalHeight = 0;
+            let maxWidth = 0;
+
+            state.pages.forEach(p => {
+                totalHeight += p.height;
+                maxWidth = Math.max(maxWidth, p.width);
+            });
+
+            // Browser Canvas Limit Check (approx 16k pixels safe limit)
+            if (totalHeight > 16000) {
+                if(!confirm(`画像の高さが非常に大きくなります (${totalHeight}px)。\nブラウザによっては正常に保存できない可能性があります。\n続行しますか？`)) {
+                    return;
+                }
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = maxWidth;
+            canvas.height = totalHeight;
+            const ctx = canvas.getContext('2d');
+
+            // White background
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, maxWidth, totalHeight);
+
+            let currentY = 0;
+            state.pages.forEach(p => {
+                // Center the image if widths differ
+                const x = (maxWidth - p.width) / 2;
+                ctx.drawImage(p.canvas, x, currentY);
+                currentY += p.height;
+            });
+
+            // Convert to blob and save
+            canvas.toBlob((blob) => {
+                saveAs(blob, `${state.fileName}_long.png`);
+            }, 'image/png');
+        }
+
+        // --- UI Utilities ---
+        function showStatus(show, text = '') {
+            if (show) {
+                statusContainer.classList.remove('hidden');
+                statusText.textContent = text;
+                progressBar.style.width = '0%';
+            } else {
+                statusContainer.classList.add('hidden');
+            }
+        }
+
+        function updateProgress(percent, text) {
+            progressBar.style.width = `${percent}%`;
+            if (text) statusText.textContent = text;
+        }
+
+        function resetApp() {
+            state.pdfDoc = null;
+            state.pages = [];
+            state.fileName = '';
+            
+            fileInput.value = '';
+            previewGrid.innerHTML = '';
+            workspace.classList.add('hidden');
+            dropZone.classList.remove('hidden');
+            showStatus(false);
+        }
+
+    </script>
+</body>
+</html>
